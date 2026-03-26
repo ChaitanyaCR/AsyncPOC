@@ -1,0 +1,16 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Async4POC", "Async4POC\Async4POC.csproj", "{52C56BD0-7655-4429-A2A7-783E767557AF}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{52C56BD0-7655-4429-A2A7-783E767557AF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{52C56BD0-7655-4429-A2A7-783E767557AF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{52C56BD0-7655-4429-A2A7-783E767557AF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{52C56BD0-7655-4429-A2A7-783E767557AF}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

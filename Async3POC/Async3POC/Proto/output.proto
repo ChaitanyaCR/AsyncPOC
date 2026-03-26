@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+option csharp_namespace = "ProtobufProcessor.Contracts";
+
+message OutputRecord {
+  int32 id = 1;
+  string processed_name = 2;
+  double processed_value = 3;
+  int32 tag_count = 4;
+  string status = 5;
+}

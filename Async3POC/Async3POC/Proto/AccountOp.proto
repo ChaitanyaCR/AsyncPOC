@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+message AccountOp
+{
+  string AccountNumber = 1;
+  int64 AsOnDt = 2;
+  int32 ModelId = 3;
+  string CountryCd = 4;
+  string CcyCd = 5;
+  int32 LLGID = 6;
+  string Benchmark = 7;
+  double Cap = 8;
+  double Floor = 9;
+  int32 YieldCurveId = 10;
+  int32 SpreadCurveId = 11;
+  int64 AccOpenDate = 12;
+  int64 MatDate = 13;
+  int64 NextReprDate = 14;
+  string ReprFreq = 15;
+  int32 ShkID = 16;
+  double TotalPrinAmt = 17;
+  double TotalIntAmt = 18;
+  double TotalIntRate = 19;
+  double TotalSpreadIntAmt = 20;
+  double TotalSpreadRate = 21;
+  double TotalCalcPoint = 22;
+  double TotalYCRate = 23;
+  double TotalCreditSpreadRate = 24;
+  double TotalMarketLiqSpreadRate = 25;
+  double TotalShkDiscRate = 26;
+  double TotalFinalDiscRate = 27;
+  double TotalCPorTDPrinAmt = 28;
+  double TotalCPorTDIntAmt = 29;
+  double TotalCPorTDSpreadIntAmt = 30;
+  double TotalCPorTDIntRate = 31;
+  double TotalCPorTDSpreadRate = 32;
+  double TotalPrinPV = 33;
+  double TotalIntPV = 34;
+  double TotalSpreadIntPV = 35;
+  double TotalPV = 36;
+  double TotalPrinDeltaPV = 37;
+  double TotalIntDeltaPV = 38;
+  double TotalSpreadIntDeltaPV = 39;
+  double TotalDeltaPV = 40;
+  double TotalModDurationVal = 41;
+  double TotalNII = 42;
+  double TotalEAR = 43;
+  repeated CfOp CFData = 44;
+}
+
+message CfOp
+{
+  int64 CFDate = 1;
+  int32 BucketId = 2;
+  double PrinAmt = 3;
+  double IntAmt = 4;
+  double IntRate = 5;
+  double SpreadIntAmt = 6;
+  double SpreadRate = 7;
+  double CalcPoint = 8;
+  double YCRate = 9;
+  double CreditSpreadRate = 10;
+  double MarketLiqSpreadRate = 11;
+  double ShkDiscRate = 12;
+  double FinalDiscRate = 13;
+  double CPorTDPrinAmt = 14;
+  double CPorTDIntAmt = 15;
+  double CPorTDSpreadIntAmt = 16;
+  double CPorTDIntRate = 17;
+  double CPorTDSpreadRate = 18;
+  double PrinPV = 19;
+  double IntPV = 20;
+  double SpreadIntPV = 21;
+  double TotalPV = 22;
+  double PrinDeltaPV = 23;
+  double IntDeltaPV = 24;
+  double SpreadIntDeltaPV = 25;
+  double TotalDeltaPV = 26;
+  double ModDuration = 27;
+  double NII = 28;
+  double EAR = 29;
+}

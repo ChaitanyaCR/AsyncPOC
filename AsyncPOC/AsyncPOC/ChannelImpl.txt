@@ -1,0 +1,399 @@
+using System.Collections.Concurrent; // For BlockingCollection
+using System.Diagnostics;
+using System.Threading.Channels;
+
+// For CancellationTokenSource
+
+namespace BinaryAccountProcessor
+{
+    // Reprsent an individual cashflow
+
+    public class Cashflow
+    {
+        public decimal Principal { get; set; }
+        public decimal Interest { get; set; }
+        public long CfDate { get; set; }
+    }
+
+    // Represents an individual account
+    public class Account
+    {
+        public string AccNum { get; set; }
+        public string ccyCd { get; set; }
+        public int LLGID { get; set; }
+        public string Benchmark { get; set; }
+        public decimal Cap { get; set; }
+        public decimal Floor { get; set; }
+        public decimal IntRate { get; set; }
+        public decimal SpreadIntRate { get; set; }
+        public string Agency { get; set; }
+
+        public string ExternalRating { get; set; }
+        public List<Cashflow> Cashflow { get; set; }
+        public List<Cashflow> SpreadCashflow { get; set; }
+
+        /// <summary>
+        /// Writes the current Account object's data to a BinaryWriter.
+        /// </summary>
+        /// <param name="writer">The BinaryWriter to write to.</param>
+        public void WriteTo(BinaryWriter writer)
+        {
+            // Write each property to the binary stream
+            writer.Write(AccNum);
+            writer.Write(ccyCd);
+            writer.Write(LLGID);
+            writer.Write(Benchmark);
+            writer.Write(Cap);
+            writer.Write(Floor);
+            writer.Write(IntRate);
+            writer.Write(SpreadIntRate);
+            writer.Write(Agency);
+            writer.Write(ExternalRating);
+        }
+
+        /// <summary>
+        /// Reads an Account object's data from a BinaryReader.
+        /// </summary>
+        /// <param name="reader">The BinaryReader to read from.</param>
+        /// <returns>A new Account object, or null if the end of the stream is reached.</returns>
+        public static Account ReadFrom(BinaryReader reader)
+        {
+            try
+            {
+                // Read properties in the same order they were written
+                string accNum = reader.ReadString();
+                string ccyCd = reader.ReadString();
+                int llgId = reader.ReadInt32();
+                string Benchmark = reader.ReadString();
+                decimal Cap = reader.ReadDecimal();
+                decimal Floor = reader.ReadDecimal();
+                decimal IntRate = reader.ReadDecimal();
+                decimal SpreadIntRate = reader.ReadDecimal();
+                string Agency = reader.ReadString();
+                string ExternalRating = reader.ReadString();
+                return new Account
+                {
+                    AccNum = accNum, ccyCd = ccyCd, LLGID = llgId, Benchmark = Benchmark, Cap = Cap, Floor = Floor,
+                    IntRate = IntRate, SpreadIntRate = SpreadIntRate, Agency = Agency, ExternalRating = ExternalRating
+                };
+            }
+            catch (EndOfStreamException)
+            {
+                // This exception indicates that there's no more data to read,
+                // which means no more accounts.
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Returns a string representation of the Account object.
+        /// </summary>
+        // public override string ToString()
+        // {
+        //     return $"Account ID: {AccountId,-5} | Name: {AccountName,-15} | Balance: {Balance:C}";
+        // }
+    }
+
+    public class Program
+    {
+        private const string InputFileName = "accounts_input.cf";
+        private const string OutputFileName = "accounts_output.cf";
+        private const int NumberOfSampleAccounts = 1_00_00_000; // Increased for better demonstration of concurrency
+        private const int MaxProducerConsumerCapacity = 100; // Max items in the Channel queues
+
+        private static int NumberOfProcessorTasks =>
+            Environment.ProcessorCount; // Number of concurrent processing tasks
+
+        /// <summary>
+        /// Main entry point of the application.
+        /// Orchestrates the concurrent read, process, and write operations.
+        /// </summary>
+        public static async Task Main(string[] args)
+        {
+            Console.WriteLine("Starting Concurrent Account Processor...");
+
+            // Channels act as safe, async queues with bounding capabilities.
+            // They handle async coordination between producers and consumers.
+            var accountsToProcessChannel = Channel.CreateBounded<Account>(new BoundedChannelOptions(MaxProducerConsumerCapacity)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = false,
+                SingleWriter = true
+            });
+
+            var processedAccountsChannel = Channel.CreateBounded<Account>(new BoundedChannelOptions(MaxProducerConsumerCapacity)
+            {
+                FullMode = BoundedChannelFullMode.Wait,
+                SingleReader = true,
+                SingleWriter = false
+            });
+
+            using (var cancellationTokenSource = new CancellationTokenSource())
+            {
+                CancellationToken cancellationToken = cancellationTokenSource.Token;
+
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    // 1. Generate a sample input binary file
+                    Console.WriteLine(
+                        $"Generating sample input file: {InputFileName} with {NumberOfSampleAccounts} accounts...");
+                    await GenerateSampleInputFileAsync(InputFileName, NumberOfSampleAccounts);
+                    Console.WriteLine("Sample input file generated successfully.");
+                    Console.WriteLine($"File generated in {sw.ElapsedMilliseconds / 1000.0} seconds.");
+                    sw.Restart();
+
+                    // Define the reader, processor, and writer tasks
+                    // The reader task produces accounts for the processing channel
+                    Task readerTask = Task.Run(async () =>
+                        await ReadAccountsAndEnqueueAsync(InputFileName, accountsToProcessChannel.Writer, cancellationToken),
+                        cancellationToken);
+
+                    // A pool of processor tasks consume from the processing channel and produce for the writer channel
+                    List<Task> processorTasks = new List<Task>();
+                    for (int i = 0; i < NumberOfProcessorTasks; i++)
+                    {
+                        processorTasks.Add(Task.Run(async () =>
+                                await ProcessAndEnqueueAsync(accountsToProcessChannel.Reader, processedAccountsChannel.Writer,
+                                    cancellationToken),
+                            cancellationToken));
+                    }
+
+                    // The writer task consumes from the processed channel
+                    Task writerTask = Task.Run(async () =>
+                            await WriteProcessedAccountsAsync(OutputFileName, processedAccountsChannel.Reader, cancellationToken),
+                        cancellationToken);
+
+                    Console.WriteLine("Concurrent processing initiated...");
+                    Console.WriteLine($"  Reader thread active.");
+                    Console.WriteLine($"  {NumberOfProcessorTasks} Processor threads active.");
+                    Console.WriteLine($"  Writer thread active.");
+
+                    // Wait for the reader to complete reading all accounts.
+                    await readerTask;
+                    // Signal that no more accounts will be added to the processing channel.
+                    accountsToProcessChannel.Writer.Complete();
+
+                    Console.WriteLine("Reader finished. Signaling processor tasks to complete...");
+
+                    // Wait for all processor tasks to complete their work (consuming all items from accountsToProcessChannel).
+                    await Task.WhenAll(processorTasks);
+                    // Signal that no more processed accounts will be added to the writing channel.
+                    processedAccountsChannel.Writer.Complete();
+                    Console.WriteLine("All processors finished. Signaling writer task to complete...");
+
+                    // Wait for the writer task to complete writing all processed accounts.
+                    await writerTask;
+                    Console.WriteLine("Writer finished.");
+                    Console.WriteLine(sw.ElapsedMilliseconds / 1000.0 + "seconds");
+
+                    Console.WriteLine("\nAccount processing completed successfully!");
+                }
+                catch (OperationCanceledException)
+                {
+                    Console.WriteLine("\nOperation cancelled.");
+                }
+                catch (FileNotFoundException ex)
+                {
+                    Console.Error.WriteLine($"Error: File not found - {ex.Message}");
+                }
+                catch (IOException ex)
+                {
+                    Console.Error.WriteLine($"Error during file I/O - {ex.Message}");
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"An unexpected error occurred: {ex.Message}");
+                    Console.Error.WriteLine(ex.StackTrace);
+                }
+                finally
+                {
+                    // Ensure cancellation token is disposed
+                    cancellationTokenSource.Cancel();
+                    Console.WriteLine("Press any key to exit.");
+                    Console.ReadKey();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads accounts from the input file and writes them to the channel.
+        /// This method runs as a producer task.
+        /// </summary>
+        /// <param name="filePath">Path to the input binary file.</param>
+        /// <param name="writer">The ChannelWriter to write accounts to.</param>
+        /// <param name="token">Cancellation token to signal termination.</param>
+        private static async Task ReadAccountsAndEnqueueAsync(string filePath, ChannelWriter<Account> writer,
+            CancellationToken token)
+        {
+            try
+            {
+                // FileStream opened with useAsync: true for underlying async I/O
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
+                           useAsync: true))
+                using (BinaryReader reader = new BinaryReader(fs))
+                {
+                    Account account;
+                    while (!token.IsCancellationRequested && (account = Account.ReadFrom(reader)) != null)
+                    {
+                        await writer.WriteAsync(account, token); // Write account to the channel, respecting cancellation
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Read operation cancelled.");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error in reader task: {ex.Message}");
+                // In a real application, you might want to signal cancellation for other tasks here
+            }
+            finally
+            {
+                // Complete is handled by the caller after the reader task completes
+            }
+        }
+
+        /// <summary>
+        /// Consumes accounts from the input channel, processes them asynchronously,
+        /// and writes the processed accounts to the output channel.
+        /// This method runs as a consumer-producer task.
+        /// </summary>
+        /// <param name="reader">ChannelReader to consume accounts from.</param>
+        /// <param name="writer">ChannelWriter to produce processed accounts to.</param>
+        /// <param name="token">Cancellation token to signal termination.</param>
+        private static async Task ProcessAndEnqueueAsync(ChannelReader<Account> reader,
+            ChannelWriter<Account> writer, CancellationToken token)
+        {
+            try
+            {
+                // ReadAllAsync returns an IAsyncEnumerable that completes when the channel is completed
+                await foreach (var account in reader.ReadAllAsync(token))
+                {
+                    // This is where the actual async processing happens.
+                    Account processedAccount = await ProcessAccountAsync(account);
+                    await writer.WriteAsync(processedAccount, token); // Write processed account to the output channel
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Processing operation cancelled.");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error in processor task: {ex.Message}");
+                // In a real application, you might want to signal cancellation for other tasks here
+            }
+        }
+
+        /// <summary>
+        /// Consumes processed accounts from the channel and writes them to the output binary file.
+        /// This method runs as a consumer task.
+        /// </summary>
+        /// <param name="filePath">Path to the output binary file.</param>
+        /// <param name="reader">The ChannelReader to consume processed accounts from.</param>
+        /// <param name="token">Cancellation token to signal termination.</param>
+        private static async Task WriteProcessedAccountsAsync(string filePath, ChannelReader<Account> reader,
+            CancellationToken token)
+        {
+            try
+            {
+                // FileStream opened with useAsync: true for underlying async I/O
+                using (FileStream fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096,
+                           useAsync: true))
+                using (BinaryWriter writer = new BinaryWriter(fs))
+                {
+                    await foreach (var account in reader.ReadAllAsync(token))
+                    {
+                        writer.Write(account.AccNum);
+                        writer.Write(account.ccyCd);
+                        writer.Write(account.LLGID);
+                        writer.Write(account.Benchmark);
+                        writer.Write(account.Cap);
+                        writer.Write(account.Floor);
+                        writer.Write(account.IntRate);
+                        writer.Write(account.SpreadIntRate);
+                        writer.Write(account.Agency);
+                        writer.Write(account.ExternalRating);
+
+                        // For large files, it's good to periodically flush to disk
+                        if (fs.Position % (100 * 1024 * 1024) == 0) // Flush every 100 MB
+                        {
+                            await fs.FlushAsync(token);
+                        }
+                    }
+
+                    // Ensure all buffered data is written to the underlying file stream at the end
+                    await fs.FlushAsync(token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Write operation cancelled.");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error in writer task: {ex.Message}");
+                // In a real application, you might want to signal cancellation for other tasks here
+            }
+        }
+
+        private static async Task GenerateSampleInputFileAsync(string filePath, int count)
+        {
+            // Define some sample data arrays for random selection
+            string[] currencies = { "USD", "EUR", "GBP", "JPY", "CHF" };
+            string[] agencies = { "Moody's", "S&P", "Fitch" };
+            string[] ratings = { "AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+" };
+            string[] benchmark = { "FIXED", "FLOAT", "INDEX", "BOND", "ETF", "LOAN", "OTHER" };
+
+            var random = new Random();
+
+            using (FileStream fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096,
+                       useAsync: true))
+            using (BinaryWriter writer = new BinaryWriter(fs))
+            {
+                for (int i = 1; i <= count; i++)
+                {
+                    var account = new Account
+                    {
+                        AccNum = "Acc_" + 1000 + i,
+                        ccyCd = currencies[random.Next(currencies.Length)],
+                        LLGID = 1000 + (i % 10),
+                        Benchmark = benchmark[random.Next(benchmark.Length)],
+                        Cap = Math.Round((decimal)(random.NextDouble() * 10.0), 4), // Random Cap between 0 and 10
+                        Floor = Math.Round((decimal)(random.NextDouble() * 2.0), 4), // Random Floor between 0 and 2
+                        IntRate = Math.Round((decimal)(random.NextDouble() * 8.0),
+                            4), // Random Interest Rate between 0 and 8
+                        SpreadIntRate =
+                            Math.Round((decimal)(random.NextDouble() * 2.0), 4), // Random Spread between 0 and 2
+                        Agency = agencies[random.Next(agencies.Length)],
+                        ExternalRating = ratings[random.Next(ratings.Length)]
+                    };
+                    account.WriteTo(writer);
+                }
+
+                await fs.FlushAsync();
+            }
+        }
+
+        /// <summary>
+        /// Simulates asynchronous processing of a single account.
+        /// </summary>
+        /// <param name="account">The account to process.</param>
+        /// <returns>A Task that resolves to the processed Account object.</returns>
+        private static async Task<Account> ProcessAccountAsync(Account account)
+        {
+            // Simulate some asynchronous work (e.g., a network call or heavy computation)
+            // Removed Console.WriteLine inside this frequently called method to reduce console output noise
+            // for large number of sample accounts, but kept for clarity in the original version.
+            // Re-adding a minimal one for demonstration if needed:
+            // Console.WriteLine($"  Processing Account {account.AccountId}...");
+            // await Task.Delay(TimeSpan.FromMilliseconds(new Random().Next(50, 200))); // Shorter random delay
+
+            // Perform some processing on the account
+            account.IntRate *= 1.15m;
+            return account;
+        }
+    }
+}

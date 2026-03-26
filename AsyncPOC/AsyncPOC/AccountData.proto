@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+import "google/protobuf/timestamp.proto";
+
+message Cashflow {
+  double principal = 1;
+  double interest = 2;
+  int64 cfdate = 3;
+}
+
+message Account {
+  string AccountNumber = 1;
+  double Balance = 2;
+  int64 Date = 3;
+  int32 Number = 4;
+  string CustId = 5;
+  repeated Cashflow Cashflow = 6;
+}

@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+message Cashflow {
+  double interest = 1;
+  double principal = 2;
+  int64 cfdate = 3;
+}
+
+message Account {
+  string AccNum = 1;
+  string CcyCd = 2;
+  int32 LLGID = 3;
+  string Benchmark = 4;
+  double Cap = 5;
+  double Floor = 6;
+  double IntRate = 7;
+  double SpreadIntRate = 8;
+  string Agency = 9;
+  string ExternalRating = 10;
+  int64 AccOpenDate = 11;
+  int64 MatDate = 12;
+  int64 NextReprDate = 13;
+  string ReprFreq = 14;
+  repeated Cashflow Cashflow = 15;
+  repeated Cashflow SpreadCashflow = 16;
+}
